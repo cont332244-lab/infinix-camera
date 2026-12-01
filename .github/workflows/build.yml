@@ -38,6 +38,12 @@ jobs:
           set -o pipefail
           "$SDKMANAGER" --sdk_root="${ANDROID_HOME}" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
+      - name: Download and verify hand landmark model
+        run: |
+          mkdir -p app/src/main/assets
+          curl -L --fail --retry 3 "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task" -o app/src/main/assets/hand_landmarker.task
+          echo "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1  app/src/main/assets/hand_landmarker.task" | sha256sum -c -
+
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
 
