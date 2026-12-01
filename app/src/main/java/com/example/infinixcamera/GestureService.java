@@ -8,6 +8,8 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 
@@ -140,6 +142,7 @@ public class GestureService extends LifecycleService {
             lastGestureAt = now; senderStarted = true; receiverMode = false;
             broadcastStatus("تم التعرف على قبضة — بدء إرسال الملف المختار");
             transfer.startSender();
+            new Handler(Looper.getMainLooper()).postDelayed(() -> senderStarted = false, 7000);
         }
     }
 
