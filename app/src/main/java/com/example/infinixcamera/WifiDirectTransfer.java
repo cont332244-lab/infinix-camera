@@ -145,7 +145,10 @@ final class WifiDirectTransfer {
                 status.accept("اكتمل الاستقبال — حُفظ الملف في التنزيلات / QABDA");
             }
         } catch (Exception e) { status.accept("تعذر استقبال الملف: " + e.getMessage()); }
-        finally { server = null; busy.set(false); }
+        finally {
+            server = null; busy.set(false);
+            if (receiving) io.execute(this::acceptFile);
+        }
     }
 
     private void send(WifiP2pInfo info) {
