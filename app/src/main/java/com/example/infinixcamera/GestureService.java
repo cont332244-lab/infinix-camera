@@ -1,25 +1,14 @@
 package com.example.infinixcamera;
 
 import android.Manifest;
-import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
-import android.app.Service;
-import android.content.BroadcastReceiver;
-import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.pm.PackageManager;
-import android.net.wifi.p2p.WifiP2pConfig;
-import android.net.wifi.p2p.WifiP2pDevice;
-import android.net.wifi.p2p.WifiP2pDeviceList;
-import android.net.wifi.p2p.WifiP2pInfo;
-import android.net.wifi.p2p.WifiP2pManager;
+import android.graphics.Bitmap;
 import android.os.Build;
 import android.os.IBinder;
-import android.provider.MediaStore;
-import android.content.ContentValues;
-import android.net.Uri;
+import android.os.SystemClock;
 import android.util.Log;
 
 import androidx.camera.core.CameraSelector;
@@ -33,26 +22,16 @@ import androidx.lifecycle.LifecycleService;
 
 import com.google.common.util.concurrent.ListenableFuture;
 import com.google.mediapipe.framework.image.BitmapImageBuilder;
-import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions;
-import android.graphics.Bitmap;
-import android.os.SystemClock;
 import com.google.mediapipe.framework.image.MPImage;
 import com.google.mediapipe.tasks.core.BaseOptions;
+import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions;
 import com.google.mediapipe.tasks.vision.core.RunningMode;
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker;
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult;
 
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.InetSocketAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 public class GestureService extends LifecycleService {
     public static final String ACTION_START = "com.example.infinixcamera.START";
@@ -61,99 +40,69 @@ public class GestureService extends LifecycleService {
     private static final String TAG = "QABDA";
     private static final String CHANNEL = "qabda_gesture";
     private static final int NOTIFICATION_ID = 811;
-    private static final int PORT = 8988;
-
     private HandLandmarker landmarker;
-    private ExecutorService transferExecutor;
     private ExecutorService analysisExecutor;
-    private WifiP2pManager wifiManager;
-    private WifiP2pManager.Channel wifiChannel;
-    private BroadcastReceiver wifiReceiver;
-    private boolean receiverMode = false;
-    private boolean senderStarted = false;
-    private long lastGestureAt = 0;
-    private long lastTimestamp = 0;
-    private final AtomicBoolean transferBusy = new AtomicBoolean(false);
-    private ServerSocket serverSocket;
+    private WifiDirectTransfer transfer;
+    private long lastTimestamp = 0, lastGestureAt = 0;
+    private boolean receiverMode = false, senderStarted = false;
 
     @Override public void onCreate() {
         super.onCreate();
-        transferExecutor = Executors.newSingleThreadExecutor();
         analysisExecutor = Executors.newSingleThreadExecutor();
+        transfer = new WifiDirectTransfer(this, this::broadcastStatus);
         createNotificationChannel();
-        wifiManager = (WifiP2pManager) getSystemService(Context.WIFI_P2P_SERVICE);
-        if (wifiManager != null) {
-            wifiChannel = wifiManager.initialize(this, getMainLooper(), null);
-            registerWifiReceiver();
-        }
-        initializeHandLandmarker();
+        initializeLandmarker();
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         super.onStartCommand(intent, flags, startId);
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-        Notification notification = new NotificationCompat.Builder(this, CHANNEL)
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) { stopSelf(); return START_NOT_STICKY; }
+        NotificationCompat.Builder nb = new NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_share)
                 .setContentTitle("قبضة — مشاركة بالإيماءات")
-                .setContentText("الكاميرا الأمامية تعمل لاكتشاف القبضة والكف")
-                .setOngoing(true).setPriority(NotificationCompat.PRIORITY_LOW).build();
-        if (Build.VERSION.SDK_INT >= 29) {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification,
+                .setContentText("الكاميرا الأمامية تكتشف القبضة والكف")
+                .setOngoing(true).setPriority(NotificationCompat.PRIORITY_LOW);
+        if (Build.VERSION.SDK_INT >= 29)
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, nb.build(),
                     android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
-        } else {
-            startForeground(NOTIFICATION_ID, notification);
-        }
+        else startForeground(NOTIFICATION_ID, nb.build());
         startFrontCamera();
-        broadcastStatus("الخدمة تعمل — اعرض قبضة لإرسال الملف أو كفاً مفتوحاً للاستقبال");
+        broadcastStatus("الخدمة تعمل — قبضة للإرسال، وكف مفتوح للاستقبال");
         return START_STICKY;
     }
 
-    private void initializeHandLandmarker() {
+    private void initializeLandmarker() {
         try {
-            BaseOptions base = BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build();
             HandLandmarker.HandLandmarkerOptions options =
                     HandLandmarker.HandLandmarkerOptions.builder()
-                            .setBaseOptions(base)
-                            .setRunningMode(RunningMode.LIVE_STREAM)
-                            .setNumHands(1)
-                            .setMinHandDetectionConfidence(0.55f)
-                            .setMinHandPresenceConfidence(0.55f)
+                            .setBaseOptions(BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build())
+                            .setRunningMode(RunningMode.LIVE_STREAM).setNumHands(1)
+                            .setMinHandDetectionConfidence(0.55f).setMinHandPresenceConfidence(0.55f)
                             .setMinTrackingConfidence(0.5f)
                             .setResultListener(this::onHandResult)
-                            .setErrorListener(error -> broadcastStatus("خطأ التعرف: " + error.getMessage()))
-                            .build();
+                            .setErrorListener(e -> broadcastStatus("خطأ التعرف: " + e.getMessage())).build();
             landmarker = HandLandmarker.createFromOptions(this, options);
         } catch (Exception e) {
-            Log.e(TAG, "HandLandmarker init failed", e);
-            broadcastStatus("تعذر تحميل نموذج التعرف على اليد: " + e.getMessage());
+            Log.e(TAG, "MediaPipe init", e);
+            broadcastStatus("فشل تحميل نموذج اليد: " + e.getMessage());
         }
     }
 
     private void startFrontCamera() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
-                != PackageManager.PERMISSION_GRANTED) {
-            broadcastStatus("امنح إذن الكاميرا ثم شغّل الخدمة من داخل التطبيق");
-            stopSelf();
-            return;
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            broadcastStatus("إذن الكاميرا غير ممنوح"); stopSelf(); return;
         }
         ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(this);
         future.addListener(() -> {
             try {
                 ProcessCameraProvider provider = future.get();
                 ImageAnalysis analysis = new ImageAnalysis.Builder()
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build();
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build();
                 analysis.setAnalyzer(analysisExecutor, this::analyzeFrame);
                 provider.unbindAll();
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, analysis);
-                broadcastStatus("وجّه الكف نحو الكاميرا الأمامية");
-            } catch (Exception e) {
-                Log.e(TAG, "Camera start failed", e);
-                broadcastStatus("تعذر تشغيل الكاميرا الأمامية: " + e.getMessage());
-            }
+                broadcastStatus("الكاميرا الأمامية جاهزة — اعرض يدك بوضوح");
+            } catch (Exception e) { broadcastStatus("تعذر تشغيل الكاميرا: " + e.getMessage()); }
         }, ContextCompat.getMainExecutor(this));
     }
 
@@ -162,16 +111,60 @@ public class GestureService extends LifecycleService {
             if (landmarker == null) return;
             Bitmap bitmap = proxy.toBitmap();
             MPImage image = new BitmapImageBuilder(bitmap).build();
-            ImageProcessingOptions processing = ImageProcessingOptions.builder()
+            ImageProcessingOptions rotation = ImageProcessingOptions.builder()
                     .setRotationDegrees(proxy.getImageInfo().getRotationDegrees()).build();
-            long timestamp = SystemClock.uptimeMillis();
-            if (timestamp <= lastTimestamp) timestamp = lastTimestamp + 1;
-            lastTimestamp = timestamp;
-            landmarker.detectAsync(image, processing, timestamp);
-        } catch (Exception e) {
-            Log.w(TAG, "Frame analysis", e);
-        } finally {
-            proxy.close();
+            long ts = SystemClock.uptimeMillis();
+            if (ts <= lastTimestamp) ts = lastTimestamp + 1;
+            lastTimestamp = ts;
+            landmarker.detectAsync(image, rotation, ts);
+        } catch (Exception e) { Log.w(TAG, "frame", e); }
+        finally { proxy.close(); }
+    }
+
+    private void onHandResult(HandLandmarkerResult result, MPImage input) {
+        if (result.landmarks().isEmpty()) return;
+        List<com.google.mediapipe.tasks.components.containers.NormalizedLandmark> p = result.landmarks().get(0);
+        if (p.size() < 21) return;
+        int extended = 0;
+        int[][] fingers = {{8,6},{12,10},{16,14},{20,18}};
+        for (int[] f : fingers) if (p.get(f[0]).y() < p.get(f[1]).y()) extended++;
+        boolean openPalm = extended >= 4 && Math.abs(p.get(4).x() - p.get(2).x()) > 0.06f;
+        boolean fist = extended <= 1;
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastGestureAt < 2600) return;
+        if (openPalm && !receiverMode) {
+            lastGestureAt = now; receiverMode = true; senderStarted = false;
+            broadcastStatus("تم التعرف على كف مفتوح — تفعيل الاستقبال");
+            transfer.startReceiver();
+        } else if (fist && !senderStarted) {
+            lastGestureAt = now; senderStarted = true; receiverMode = false;
+            broadcastStatus("تم التعرف على قبضة — بدء إرسال الملف المختار");
+            transfer.startSender();
         }
     }
 
+    private void broadcastStatus(String message) {
+        Intent i = new Intent(ACTION_STATUS).setPackage(getPackageName());
+        i.putExtra("message", message); sendBroadcast(i);
+    }
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel c = new NotificationChannel(CHANNEL, "خدمة قبضة اليد", NotificationManager.IMPORTANCE_LOW);
+            getSystemService(NotificationManager.class).createNotificationChannel(c);
+        }
+    }
+
+    @Override public void onDestroy() {
+        try {
+            if (transfer != null) transfer.close();
+            if (landmarker != null) landmarker.close();
+            ProcessCameraProvider.getInstance(this).get().unbindAll();
+        } catch (Exception ignored) {}
+        if (analysisExecutor != null) analysisExecutor.shutdownNow();
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
+        super.onDestroy();
+    }
+
+    @Override public IBinder onBind(Intent intent) { super.onBind(intent); return null; }
+}
