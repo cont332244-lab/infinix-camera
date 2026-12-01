@@ -26,12 +26,15 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      # GitHub-hosted Ubuntu runners already provide Android command-line tools.
-      # Do not run setup-android here: its legacy "tools" package lookup fails.
-      - name: Install Android SDK packages
+      - name: Locate and install Android SDK packages
+        shell: bash
         run: |
-          yes | sdkmanager --sdk_root="${ANDROID_HOME}" --licenses
-          sdkmanager --sdk_root="${ANDROID_HOME}" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          set -e
+          echo "ANDROID_HOME=${ANDROID_HOME}"
+          SDKMANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="${ANDROID_HOME}" --licenses
+          "$SDKMANAGER" --sdk_root="${ANDROID_HOME}" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
