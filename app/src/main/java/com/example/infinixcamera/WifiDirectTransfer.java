@@ -196,6 +196,7 @@ final class WifiDirectTransfer {
     }
 
     void close() {
+        receiving = false; sending = false;
         try { if (server != null) server.close(); } catch (Exception ignored) {}
         try { if (registered) context.unregisterReceiver(receiver); } catch (Exception ignored) {}
         try { if (manager != null && channel != null) manager.removeGroup(channel, null); } catch (Exception ignored) {}
