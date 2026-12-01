@@ -2,199 +2,184 @@ package com.example.infinixcamera;
 
 import android.Manifest;
 import android.app.Activity;
-import android.content.ContentValues;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.provider.MediaStore;
-import android.graphics.Color;
 import android.view.Gravity;
-import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.graphics.Color;
 import android.widget.Toast;
 
-import androidx.camera.core.CameraSelector;
-import androidx.camera.core.ImageCapture;
-import androidx.camera.core.ImageCaptureException;
-import androidx.camera.core.Preview;
-import androidx.camera.lifecycle.ProcessCameraProvider;
-import androidx.camera.view.PreviewView;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
-import com.google.common.util.concurrent.ListenableFuture;
-
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-
 public class MainActivity extends Activity {
-    private static final int REQUEST_CAMERA = 41;
-    private PreviewView previewView;
+    private static final int REQUEST_PERMISSIONS = 81;
+    private static final int PICK_FILE = 82;
     private TextView status;
-    private Button captureButton, switchButton;
-    private ImageCapture imageCapture;
-    private ExecutorService cameraExecutor;
-    private boolean frontCamera = false;
+    private boolean receiverRegistered = false;
 
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        cameraExecutor = Executors.newSingleThreadExecutor();
-        buildInterface();
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
-                == PackageManager.PERMISSION_GRANTED) {
-            startCamera();
-        } else {
-            ActivityCompat.requestPermissions(this,
-                    new String[]{Manifest.permission.CAMERA}, REQUEST_CAMERA);
+    private final BroadcastReceiver statusReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (GestureService.ACTION_STATUS.equals(intent.getAction()) && status != null)
+                status.setText(intent.getStringExtra("message"));
         }
+    };
+
+    @Override protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        buildUi();
+        registerStatusReceiver();
+        requestNeededPermissions();
     }
 
-    private void buildInterface() {
+    private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.rgb(12, 18, 28));
+        root.setPadding(24, 32, 24, 28);
+        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.setBackgroundColor(Color.rgb(8, 16, 29));
 
-        TextView title = new TextView(this);
-        title.setText("مراقب الكاميرا");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(25);
-        title.setGravity(Gravity.CENTER);
-        title.setPadding(12, 18, 12, 6);
-        root.addView(title, new LinearLayout.LayoutParams(-1, -2));
+        TextView logo = new TextView(this);
+        logo.setText("Q A B D A");
+        logo.setTextColor(Color.rgb(75, 205, 255));
+        logo.setTextSize(34);
+        logo.setGravity(Gravity.CENTER);
+        logo.setPadding(0, 24, 0, 4);
+        root.addView(logo, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("مشاركة الملفات بإيماءات اليد");
+        subtitle.setTextColor(Color.WHITE);
+        subtitle.setTextSize(19);
+        subtitle.setGravity(Gravity.CENTER);
+        subtitle.setPadding(0, 4, 0, 24);
+        root.addView(subtitle);
 
         status = new TextView(this);
-        status.setText("جارٍ تجهيز الكاميرا...");
-        status.setTextColor(Color.rgb(120, 220, 170));
+        status.setText("اختر ملفاً للإرسال، ثم شغّل مراقبة الإيماءات.");
+        status.setTextColor(Color.rgb(180, 220, 240));
         status.setTextSize(15);
         status.setGravity(Gravity.CENTER);
-        status.setPadding(8, 6, 8, 12);
+        status.setPadding(12, 18, 12, 18);
+        status.setBackgroundColor(Color.rgb(19, 35, 54));
         root.addView(status, new LinearLayout.LayoutParams(-1, -2));
 
-        previewView = new PreviewView(this);
-        previewView.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);
-        previewView.setScaleType(PreviewView.ScaleType.FILL_CENTER);
-        LinearLayout.LayoutParams previewParams =
-                new LinearLayout.LayoutParams(-1, 0, 1f);
-        previewParams.setMargins(12, 4, 12, 10);
-        root.addView(previewView, previewParams);
-
-        captureButton = new Button(this);
-        captureButton.setText("التقاط صورة");
-        captureButton.setOnClickListener(v -> takePhoto());
-        root.addView(captureButton, new LinearLayout.LayoutParams(-1, -2));
-
-        switchButton = new Button(this);
-        switchButton.setText("التبديل إلى الكاميرا الأمامية");
-        switchButton.setOnClickListener(v -> {
-            frontCamera = !frontCamera;
-            startCamera();
+        Button choose = makeButton("اختيار ملف للإرسال");
+        choose.setOnClickListener(v -> {
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            pick.setType("*/*");
+            pick.addCategory(Intent.CATEGORY_OPENABLE);
+            pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(pick, PICK_FILE);
         });
-        root.addView(switchButton, new LinearLayout.LayoutParams(-1, -2));
+        root.addView(choose, buttonParams());
 
-        TextView note = new TextView(this);
-        note.setText("تُحفظ الصور في معرض الهاتف. هذه النسخة تستخدم الكاميرا محلياً.");
-        note.setTextColor(Color.LTGRAY);
-        note.setTextSize(12);
-        note.setGravity(Gravity.CENTER);
-        note.setPadding(12, 8, 12, 16);
-        root.addView(note, new LinearLayout.LayoutParams(-1, -2));
+        Button start = makeButton("تشغيل مراقبة القبضة والكف");
+        start.setOnClickListener(v -> {
+            if (!allPermissionsGranted()) {
+                requestNeededPermissions();
+                Toast.makeText(this, "امنح الأذونات المطلوبة أولاً", Toast.LENGTH_LONG).show();
+                return;
+            }
+            Intent service = new Intent(this, GestureService.class).setAction(GestureService.ACTION_START);
+            ContextCompat.startForegroundService(this, service);
+            status.setText("جارٍ تشغيل خدمة الكاميرا والتعرف على اليد...");
+        });
+        root.addView(start, buttonParams());
+
+        Button stop = makeButton("إيقاف الخدمة");
+        stop.setOnClickListener(v -> {
+            Intent service = new Intent(this, GestureService.class).setAction(GestureService.ACTION_STOP);
+            startService(service);
+            status.setText("تم طلب إيقاف مراقبة الإيماءات");
+        });
+        root.addView(stop, buttonParams());
+
+        TextView help = new TextView(this);
+        help.setText("الإرسال: اختر الملف ثم أظهر قبضة اليد أمام الكاميرا.\nالاستقبال: شغّل الخدمة على الهاتف الآخر ثم افتح راحة اليد.\nتُحفظ الملفات المستقبلة في مجلد التنزيلات / QABDA.\nتعمل المراقبة بإشعار ظاهر لأن أندرويد لا يسمح بتشغيل الكاميرا خفية.");
+        help.setTextColor(Color.LTGRAY);
+        help.setTextSize(13);
+        help.setGravity(Gravity.CENTER);
+        help.setPadding(4, 26, 4, 4);
+        root.addView(help, new LinearLayout.LayoutParams(-1, -2));
 
         setContentView(root);
     }
 
-    private void startCamera() {
-        status.setText("جارٍ تشغيل الكاميرا...");
-        ListenableFuture<ProcessCameraProvider> future =
-                ProcessCameraProvider.getInstance(this);
-        future.addListener(() -> {
+    private Button makeButton(String label) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextSize(16);
+        b.setTextColor(Color.WHITE);
+        b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(0, 135, 190)));
+        return b;
+    }
+
+    private LinearLayout.LayoutParams buttonParams() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.setMargins(0, 12, 0, 0);
+        return p;
+    }
+
+    private void registerStatusReceiver() {
+        IntentFilter f = new IntentFilter(GestureService.ACTION_STATUS);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(statusReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(statusReceiver, f);
+        receiverRegistered = true;
+    }
+
+    private boolean allPermissionsGranted() {
+        boolean camera = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean wifi;
+        if (Build.VERSION.SDK_INT >= 33)
+            wifi = ContextCompat.checkSelfPermission(this, Manifest.permission.NEARBY_WIFI_DEVICES)
+                    == PackageManager.PERMISSION_GRANTED;
+        else
+            wifi = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                    == PackageManager.PERMISSION_GRANTED;
+        return camera && wifi;
+    }
+
+    private void requestNeededPermissions() {
+        java.util.ArrayList<String> permissions = new java.util.ArrayList<>();
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
+            permissions.add(Manifest.permission.CAMERA);
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED)
+                permissions.add(Manifest.permission.NEARBY_WIFI_DEVICES);
+        } else if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            permissions.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        }
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            permissions.add(Manifest.permission.POST_NOTIFICATIONS);
+        if (!permissions.isEmpty()) ActivityCompat.requestPermissions(this, permissions.toArray(new String[0]), REQUEST_PERMISSIONS);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PICK_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            Uri uri = data.getData();
             try {
-                ProcessCameraProvider provider = future.get();
-                Preview preview = new Preview.Builder().build();
-                preview.setSurfaceProvider(previewView.getSurfaceProvider());
-
-                imageCapture = new ImageCapture.Builder()
-                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                        .build();
-
-                CameraSelector selector = frontCamera
-                        ? CameraSelector.DEFAULT_FRONT_CAMERA
-                        : CameraSelector.DEFAULT_BACK_CAMERA;
-
-                provider.unbindAll();
-                provider.bindToLifecycle(this, selector, preview, imageCapture);
-                status.setText(frontCamera ? "الكاميرا الأمامية تعمل" : "الكاميرا الخلفية تعمل");
-                captureButton.setEnabled(true);
+                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                getSharedPreferences("qabda", MODE_PRIVATE).edit().putString("selected_uri", uri.toString()).apply();
+                status.setText("تم اختيار الملف. أظهر قبضة اليد لبدء الإرسال.");
             } catch (Exception e) {
-                status.setText("تعذر تشغيل الكاميرا. تحقق من الأذونات.");
-                Toast.makeText(this, "خطأ: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "تعذر حفظ صلاحية الملف: " + e.getMessage(), Toast.LENGTH_LONG).show();
             }
-        }, ContextCompat.getMainExecutor(this));
-    }
-
-    private void takePhoto() {
-        if (imageCapture == null) {
-            Toast.makeText(this, "انتظر حتى تعمل الكاميرا", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        String filename = "InfinixCamera_" +
-                new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
-        ContentValues values = new ContentValues();
-        values.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
-        values.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            values.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/InfinixCamera");
-        }
-        ImageCapture.OutputFileOptions options =
-                new ImageCapture.OutputFileOptions.Builder(
-                        getContentResolver(),
-                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                        values).build();
-
-        captureButton.setEnabled(false);
-        imageCapture.takePicture(options, cameraExecutor,
-                new ImageCapture.OnImageSavedCallback() {
-                    @Override
-                    public void onImageSaved(ImageCapture.OutputFileResults result) {
-                        runOnUiThread(() -> {
-                            captureButton.setEnabled(true);
-                            Toast.makeText(MainActivity.this,
-                                    "تم حفظ الصورة في المعرض", Toast.LENGTH_SHORT).show();
-                        });
-                    }
-
-                    @Override
-                    public void onError(ImageCaptureException error) {
-                        runOnUiThread(() -> {
-                            captureButton.setEnabled(true);
-                            Toast.makeText(MainActivity.this,
-                                    "فشل حفظ الصورة: " + error.getMessage(),
-                                    Toast.LENGTH_LONG).show();
-                        });
-                    }
-                });
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions,
-                                           int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQUEST_CAMERA && grantResults.length > 0
-                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            startCamera();
-        } else if (requestCode == REQUEST_CAMERA) {
-            status.setText("يجب السماح باستخدام الكاميرا لتشغيل التطبيق.");
         }
     }
 
-    @Override
-    protected void onDestroy() {
+    @Override protected void onDestroy() {
+        if (receiverRegistered) unregisterReceiver(statusReceiver);
         super.onDestroy();
-        if (cameraExecutor != null) cameraExecutor.shutdown();
     }
 }
