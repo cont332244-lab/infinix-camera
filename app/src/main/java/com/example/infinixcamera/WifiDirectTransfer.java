@@ -14,6 +14,8 @@ import android.net.wifi.p2p.WifiP2pDeviceList;
 import android.net.wifi.p2p.WifiP2pInfo;
 import android.net.wifi.p2p.WifiP2pManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 
 import androidx.core.content.ContextCompat;
@@ -90,7 +92,8 @@ final class WifiDirectTransfer {
         manager.discoverPeers(channel, new WifiP2pManager.ActionListener() {
             @Override public void onSuccess() {
                 status.accept("جارٍ البحث عن هاتف وضع الاستقبال...");
-                manager.requestPeers(channel, WifiDirectTransfer.this::connectToPeer);
+                new Handler(Looper.getMainLooper()).postDelayed(() ->
+                        manager.requestPeers(channel, WifiDirectTransfer.this::connectToPeer), 2200);
             }
             @Override public void onFailure(int reason) {
                 status.accept("فشل البحث عن الأجهزة (رمز " + reason + ")");
