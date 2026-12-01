@@ -33,7 +33,9 @@ jobs:
           echo "ANDROID_HOME=${ANDROID_HOME}"
           SDKMANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
           test -x "$SDKMANAGER"
+          set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="${ANDROID_HOME}" --licenses
+          set -o pipefail
           "$SDKMANAGER" --sdk_root="${ANDROID_HOME}" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Build debug APK
